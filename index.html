@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secure AES Encoder / Decoder</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, Helvetica, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #020617;
+    }
+    .container {
+      width: 95%; max-width: 900px; background: #ecfeff; padding: 25px;
+      border-radius: 16px; box-shadow: 0 20px 40px rgba(0,0,0,.4);
+    }
+    h1 { text-align: center; margin-bottom: 15px; color: #020617; }
+    .tabs { display: flex; justify-content: center; gap: 10px; margin-bottom: 15px; }
+    .tabs button {
+      padding: 10px 20px; border: none; border-radius: 999px; cursor: pointer;
+      background: #e5e7eb; font-weight: 600;
+    }
+    .tabs button.active { background: #22c55e; color: #022c22; }
+    .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    textarea, input {
+      width: 100%; padding: 12px; border-radius: 10px;
+      border: 1px solid #94a3b8; font-size: 14px;
+    }
+    textarea { height: 180px; resize: none; }
+    .actions { margin-top: 12px; display: flex; gap: 10px; }
+    .actions button {
+      flex: 1; padding: 10px; border-radius: 10px; border: none;
+      cursor: pointer; font-weight: 600; background: #0ea5e9; color: #fff;
+    }
+    .actions button.copy { background: #22c55e; }
+    footer { margin-top: 15px; text-align: center; font-size: 13px; color: #020617; }
+    footer a { color: #0ea5e9; text-decoration: none; font-weight: 600; }
+    @media (max-width: 700px) { .panels { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Secure AES Encoder / Decoder</h1>
+
+    <div class="tabs">
+      <button id="encTab" class="active">Encryption</button>
+      <button id="decTab">Decryption</button>
+    </div>
+
+    <input id="password" type="password" placeholder="Enter secret key / password" />
+
+    <div class="panels">
+      <textarea id="input" placeholder="Enter text"></textarea>
+      <textarea id="output" placeholder="Result" readonly></textarea>
+    </div>
+
+    <input type="file" id="fileInput" />
+    <small>Select a file (text, pdf, image, zip, etc.) for encryption/decryption</small>
+
+    <div class="actions">
+      <button id="processBtn">Encrypt</button>
+      <button class="copy" id="copyBtn">Copy</button>
+    </div>
+
+    <footer>
+      Developed by 
+      <a href="https://t.me/tanmaychat_bot" target="_blank">telegram @tanmaychat_bot</a> ·
+      <a href="https://instagram.com/recxyplugs" target="_blank">Instagram @recxyplugs</a>
+    </footer>
+  </div>
+
+<script>
+const encTab = document.getElementById("encTab");
+const decTab = document.getElementById("decTab");
+const input = document.getElementById("input");
+const output = document.getElementById("output");
+const passwordInput = document.getElementById("password");
+const processBtn = document.getElementById("processBtn");
+const copyBtn = document.getElementById("copyBtn");
+const fileInput = document.getElementById("fileInput");
+
+let mode = "encrypt";
+
+encTab.onclick = () => switchMode("encrypt");
+decTab.onclick = () => switchMode("decrypt");
+
+function switchMode(m) {
+  mode = m;
+  encTab.classList.toggle("active", m === "encrypt");
+  decTab.classList.toggle("active", m === "decrypt");
+  processBtn.textContent = m === "encrypt" ? "Encrypt" : "Decrypt";
+  input.value = output.value = "";
+}
+
+async function getKey(password, salt) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+async function encryptBuffer(buffer, password) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await getKey(password, salt);
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, buffer);
+  return new Uint8Array([...salt, ...iv, ...new Uint8Array(encrypted)]);
+}
+
+async function decryptBuffer(buffer, password) {
+  const raw = new Uint8Array(buffer);
+  const salt = raw.slice(0,16);
+  const iv = raw.slice(16,28);
+  const data = raw.slice(28);
+  const key = await getKey(password, salt);
+  return crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data);
+}
+
+processBtn.onclick = async () => {
+  if (!passwordInput.value) return alert("Password required");
+
+  // FILE MODE
+  if (fileInput.files.length) {
+    const file = fileInput.files[0];
+    const buffer = await file.arrayBuffer();
+    try {
+      const result = mode === "encrypt"
+        ? await encryptBuffer(buffer, passwordInput.value)
+        : await decryptBuffer(buffer, passwordInput.value);
+
+      const blob = new Blob([result]);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = mode === "encrypt" ? file.name + ".enc" : file.name.replace(/\.enc$/, "");
+      a.click();
+    } catch {
+      alert("Wrong password or invalid file");
+    }
+    return;
+  }
+
+  // TEXT MODE
+  if (!input.value) return alert("Text required");
+
+  if (mode === "encrypt") {
+    const enc = new TextEncoder();
+    const buff = await encryptBuffer(enc.encode(input.value), passwordInput.value);
+    output.value = btoa(String.fromCharCode(...buff));
+  } else {
+    try {
+      const raw = Uint8Array.from(atob(input.value), c => c.charCodeAt(0));
+      const dec = await decryptBuffer(raw, passwordInput.value);
+      output.value = new TextDecoder().decode(dec);
+    } catch {
+      output.value = "Wrong password or invalid data";
+    }
+  }
+};
+
+copyBtn.onclick = () => {
+  if (!output.value) return;
+  navigator.clipboard.writeText(output.value);
+  copyBtn.textContent = "Copied";
+  setTimeout(() => copyBtn.textContent = "Copy", 1200);
+};
+</script>
+</body>
+</html>
